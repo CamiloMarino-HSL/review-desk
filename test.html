@@ -41,5 +41,10 @@ t("year must be real", C.checkInvoice({ id: 1, supplierName: "x", supplierTaxId:
 t("no context does not throw", Array.isArray(C.checkInvoice({ id: 1 })));
 t("negative rounding is symmetric", C.round2(-1.005) === -1.01);
 t("invoice 6 low confidence is shown", has(6, "invoiceNumber", "warn"));
+t("IBAN too short for its country rejected", !C.validIban("DE791234567890"));
+t("IBAN with unknown country rejected", !C.validIban("ZZ1812345678901234"));
+t("valid German IBAN accepted", C.validIban("DE89370400440532013000"));
+t("valid UK IBAN accepted", C.validIban("GB82WEST12345698765432"));
+t("valid Dutch IBAN accepted", C.validIban("NL91ABNA0417164300"));
 document.getElementById("out").textContent = out.join('\n') + '\n' + out.filter(x => x.startsWith('FAIL')).length + ' failed of ' + out.length;
 </script>

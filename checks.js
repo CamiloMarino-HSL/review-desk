@@ -33,10 +33,15 @@
     return false;
   }
 
+  // IBAN length per country (SEPA area). A country that is not listed is rejected.
+  const IBAN_LENGTH = { AD: 24, AT: 20, BE: 16, BG: 22, CH: 21, CY: 28, CZ: 24, DE: 22, DK: 18, EE: 20, ES: 24, FI: 18, FR: 27, GB: 22, GI: 23, GR: 27, HR: 21, HU: 28,
+    IE: 22, IS: 26, IT: 27, LI: 21, LT: 20, LU: 20, LV: 21, MC: 27, MT: 31, NL: 18, NO: 15, PL: 28, PT: 25, RO: 24, SE: 24, SI: 19, SK: 24, SM: 27, VA: 22 };
+
   // IBAN, ISO 13616 mod-97.
   function validIban(raw) {
     const iban = String(raw ?? '').toUpperCase().replace(/^\s*IBAN/, '').replace(/[\s.-]/g, '');
     if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)) return false;
+    if (IBAN_LENGTH[iban.slice(0, 2)] !== iban.length) return false; // unknown country or wrong length
     if (iban.startsWith('ES') && !/^ES\d{22}$/.test(iban)) return false;
     const moved = iban.slice(4) + iban.slice(0, 4);
     let rem = 0;

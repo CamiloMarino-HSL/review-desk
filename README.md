@@ -13,7 +13,7 @@ Reading an invoice with OCR or a language model is the easy half. The expensive 
 | Check | How |
 |---|---|
 | Spanish tax ID (NIF, NIE, CIF) | Check letter or control digit, including which CIF types take a letter |
-| IBAN | ISO 13616 mod-97 checksum, 24 characters for Spain |
+| IBAN | ISO 13616 mod-97 checksum and the length for each SEPA country (24 for Spain) |
 | Line arithmetic | Quantity x unit price = line amount |
 | Totals | Lines = base, base x VAT rate = VAT, base + VAT = total |
 | Duplicates | Same supplier and invoice number already in the batch |
@@ -49,12 +49,12 @@ The invoice shape is the one in `sample-data.js`.
 
 ## Tests
 
-Open `test.html` in a browser: 37 checks on the rules and the sample data (it should end with `0 failed of 37`). Opened from disk, `index.html#smoke` runs a scripted review (fix a tax ID, approve, reject a duplicate, export) and writes the result to the page title.
+Open `test.html` in a browser: 42 checks on the rules and the sample data (it should end with `0 failed of 42`). Opened from disk, `index.html#smoke` runs a scripted review (fix a tax ID, approve, reject a duplicate, export) and writes the result to the page title.
 
 ## What this is not
 
 It does not read documents. It starts where the reader ends, with the extracted fields and a confidence per field. The sample data is invented: the suppliers, tax IDs and bank accounts are not real, and the IDs are only arithmetically valid. The CSV export uses semicolons, decimal commas and a UTF-8 BOM so it opens correctly in Excel with Spanish regional settings; a production version writes to the ERP instead.
 
-## Licence
+## License
 
 MIT. Built at [Hive Systems Labs](https://github.com/CamiloMarino-HSL) by Bryan Frías and Camilo Mariño.

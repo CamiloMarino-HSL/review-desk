@@ -57,6 +57,8 @@ tr.error td{background:var(--errbg)}
 footer{max-width:1400px;margin:0 auto;padding:0 24px 28px;color:var(--mute);font-size:13px}
 footer a{color:var(--blue)}
 @media(max-width:900px){main{grid-template-columns:1fr}.grid{grid-template-columns:1fr}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.row:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--sky);outline-offset:1px}
 </style>
 </head>
 <body>
@@ -69,12 +71,13 @@ footer a{color:var(--blue)}
   <button class="primary" id="export">Export approved (CSV)</button>
 </header>
 <main>
-  <section class="stats" id="stats" aria-live="polite"></section>
-  <section class="card list"><h2>Inbox</h2><div id="list"></div></section>
+  <section class="stats" id="stats" aria-label="Summary"></section>
+  <div class="sr" id="live" aria-live="polite"></div>
+  <section class="card list"><h2>Inbox</h2><div id="list" role="group" aria-label="Documents"></div></section>
   <section class="card detail" id="detail"></section>
   <section class="card log"><h2>Run log</h2><pre id="log"></pre></section>
 </main>
-<footer>Demo with synthetic data: suppliers, tax IDs and bank accounts are invented. Everything runs in your browser and nothing is uploaded. Built by <a href="https://github.com/CamiloMarino-HSL/review-desk">Hive Systems Labs</a>, MIT licence.</footer>
+<footer>Demo with synthetic data: suppliers, tax IDs and bank accounts are invented. Everything runs in your browser and nothing is uploaded. Built by <a href="https://github.com/CamiloMarino-HSL/review-desk">Hive Systems Labs</a>, MIT license.</footer>
 <script src="checks.js"></script>
 <script src="sample-data.js"></script>
 <script>
@@ -82,7 +85,7 @@ footer a{color:var(--blue)}
 const C = ReviewChecks, $ = (id) => document.getElementById(id);
 const FIELDS = [['supplierName', 'Supplier'], ['supplierTaxId', 'Supplier tax ID (NIF/CIF)'], ['invoiceNumber', 'Invoice number'], ['iban', 'IBAN'], ['issueDate', 'Issue date'], ['dueDate', 'Due date'], ['base', 'Base'], ['vatRate', 'VAT %'], ['vat', 'VAT'], ['total', 'Total']];
 const NUMERIC = new Set(['base', 'vatRate', 'vat', 'total']);
-let state, selected, log;
+let state, selected, log, pending = 0, wantFocus = null;
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const stamp = () => new Date().toLocaleTimeString('en-GB');
 const say = (msg) => { log.push(stamp() + '  ' + msg); $('log').textContent = log.slice().reverse().join('\n'); };
@@ -110,6 +113,8 @@ function reset() {
 }
 
 function render() {
+  if (pending) { clearTimeout(pending); pending = 0; }
+  const key = keyOf(document.activeElement);
   const count = (l) => state.filter((i) => levelOf(i) === l).length;
   const approved = state.filter((i) => i.status === 'approved');
   $('stats').innerHTML = [[state.length, 'documents read'], [count('ok'), 'passed every check'], [count('error') + count('warn'), 'waiting for a person'], [approved.length, 'approved'], [approved.reduce((a, i) => a + Number(i.total), 0).toFixed(2) + ' EUR', 'approved total']]
@@ -118,14 +123,30 @@ function render() {
     return '<button class="row" data-id="' + inv.id + '" aria-current="' + (inv.id === selected) + '"><span class="hex ' + l + '">' + (l === 'done' ? (inv.status === 'approved' ? '&#10003;' : '&#10005;') : (n || '&#10003;')) + '</span><span class="t"><b>' + esc(inv.supplierName) + '</b><small>' + esc(inv.invoiceNumber) + ' &middot; ' + Number(inv.total).toFixed(2) + ' EUR</small></span><span class="pill ' + l + '">' + (l === 'done' ? (inv.status === 'approved' ? 'Approved' : 'Rejected') : LABEL[l]) + '</span></button>'; }).join('');
   $('export').disabled = !approved.length;
   renderDetail();
+  // The page is rebuilt on every change, so put the keyboard focus back where it was.
+  const target = (wantFocus && document.querySelector(wantFocus)) || (key && document.querySelector(key));
+  wantFocus = null;
+  if (target && !target.disabled) target.focus();
 }
+function keyOf(el) {
+  if (!el || el === document.body) return null;
+  if (el.id) return '#' + el.id;
+  if (el.dataset.id) return '.row[data-id="' + el.dataset.id + '"]';
+  if (el.dataset.accept) return '#f_' + el.dataset.accept.split('|')[0];
+  return null;
+}
+// Field edits re-render on the next tick, so a Tab or a click that follows an edit lands on a live element.
+function schedule() { if (!pending) pending = setTimeout(flush, 0); }
+function flush() { if (pending) { clearTimeout(pending); pending = 0; render(); } }
+function announce(msg) { $('live').textContent = msg; }
 
 function renderDetail() {
   const inv = state.find((i) => i.id === selected), is = issuesOf(inv), l = levelOf(inv), locked = l === 'done';
   const by = (f) => is.filter((i) => i.field === f);
   const fields = FIELDS.map(([f, label]) => { const mine = by(f), lev = mine.some((i) => i.level === 'error') ? 'error' : mine.length ? 'warn' : '';
-    return '<div class="f ' + lev + '"><label for="f_' + f + '">' + label + '</label><input id="f_' + f + '" data-f="' + f + '" value="' + esc(inv[f]) + '"' + (locked ? ' disabled' : '') + (NUMERIC.has(f) ? ' inputmode="decimal"' : '') + '>' +
-      mine.map((i) => '<div class="why">' + esc(i.message) + (i.level === 'warn' && !locked ? ' <button data-accept="' + esc(i.field + '|' + i.message) + '" style="padding:1px 8px;font-size:12px">It is correct</button>' : '') + '</div>').join('') + '</div>'; }).join('');
+    return '<div class="f ' + lev + '"><label for="f_' + f + '">' + label + '</label><input id="f_' + f + '" data-f="' + f + '" value="' + esc(inv[f]) + '"' + (locked ? ' disabled' : '') + (NUMERIC.has(f) ? ' inputmode="decimal"' : '') +
+      (mine.length ? ' aria-describedby="w_' + f + '"' : '') + (lev === 'error' ? ' aria-invalid="true"' : '') + '>' +
+      (mine.length ? '<div id="w_' + f + '">' + mine.map((i) => '<div class="why">' + esc(i.message) + (i.level === 'warn' && !locked ? ' <button data-accept="' + esc(i.field + '|' + i.message) + '" aria-label="' + esc(label) + ': mark this value as correct" style="padding:1px 8px;font-size:12px">It is correct</button>' : '') + '</div>').join('') + '</div>' : '') + '</div>'; }).join('');
   const lineIssues = is.filter((i) => i.field.startsWith('lines.'));
   const lines = (inv.lines || []).map((ln, i) => '<tr class="' + (lineIssues.some((x) => x.field === 'lines.' + i) ? 'error' : '') + '"><td>' + esc(ln.description) + '</td><td class="n">' + ln.qty + '</td><td class="n">' + Number(ln.unitPrice).toFixed(2) + '</td><td class="n">' + Number(ln.amount).toFixed(2) + '</td></tr>').join('');
   const errors = is.filter((i) => i.level === 'error').length, warns = is.length - errors;
@@ -137,13 +158,26 @@ function renderDetail() {
       (errors ? errors + ' value(s) fail a check: correct them from the document.' : warns ? warns + ' value(s) to confirm: fix them or mark them as correct.' : 'Every check passes. A person still presses the button.') + '</span>') + '</div>';
 }
 
+// An edit followed straight away by a click: the edit rebuilds the page between mousedown and mouseup,
+// so the browser never fires the click. Remember what was pressed and press its replacement.
+let pressed = null;
+document.addEventListener('mousedown', (e) => { const el = e.target.closest('button'); pressed = el ? { el, key: el.dataset.accept ? '[data-accept="' + CSS.escape(el.dataset.accept) + '"]' : keyOf(el) } : null; });
+document.addEventListener('mouseup', () => {
+  const p = pressed; pressed = null;
+  if (!p || p.el.isConnected || !p.key) return;
+  const now = document.querySelector(p.key);
+  if (now && now.tagName === 'BUTTON' && !now.disabled) now.click();
+});
 document.addEventListener('click', (e) => {
+  flush();
   const row = e.target.closest('.row'); if (row) { selected = Number(row.dataset.id); render(); return; }
   const inv = state.find((i) => i.id === selected), t = e.target;
-  if (t.dataset.accept) { inv.accepted.push(t.dataset.accept); say('#' + inv.id + ' reviewer confirmed: ' + t.dataset.accept.split('|')[0]); render(); }
-  else if (t.id === 'approve') { inv.status = 'approved'; say('#' + inv.id + ' APPROVED ' + inv.invoiceNumber + ' ' + Number(inv.total).toFixed(2) + ' EUR'); next(); }
-  else if (t.id === 'reject') { inv.status = 'rejected'; say('#' + inv.id + ' REJECTED ' + inv.invoiceNumber); next(); }
-  else if (t.id === 'reopen') { inv.status = 'pending'; say('#' + inv.id + ' reopened'); render(); }
+  if (t.dataset.accept) { inv.accepted.push(t.dataset.accept); const field = t.dataset.accept.split('|')[0]; say('#' + inv.id + ' reviewer confirmed: ' + field); announce('Document ' + inv.id + ': ' + field + ' confirmed'); wantFocus = '#f_' + field; render(); }
+  else if (t.id === 'approve') {
+    if (issuesOf(inv).length) { announce('Document ' + inv.id + ' still has values to fix or confirm'); render(); return; } // the last edit may have broken a check
+    inv.status = 'approved'; say('#' + inv.id + ' APPROVED ' + inv.invoiceNumber + ' ' + Number(inv.total).toFixed(2) + ' EUR'); announce('Document ' + inv.id + ' approved'); next(); }
+  else if (t.id === 'reject') { inv.status = 'rejected'; say('#' + inv.id + ' REJECTED ' + inv.invoiceNumber); announce('Document ' + inv.id + ' rejected'); next(); }
+  else if (t.id === 'reopen') { inv.status = 'pending'; say('#' + inv.id + ' reopened'); announce('Document ' + inv.id + ' reopened'); wantFocus = '#approve, #reject'; render(); }
   else if (t.id === 'reset') reset();
   else if (t.id === 'export') download('approved-invoices.csv', toCsv(), 'text/csv');
   else if (t.id === 'dlLog') download('run-log.txt', log.join('\n'), 'text/plain');
@@ -154,19 +188,19 @@ document.addEventListener('change', (e) => {
   let v = e.target.value.trim();
   if (NUMERIC.has(f)) {
     const t = v.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'), n = /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : NaN;
-    if (Number.isNaN(n)) { say('#' + inv.id + ' ' + f + ': "' + v + '" is not a number, kept ' + before); render(); return; }
+    if (Number.isNaN(n)) { say('#' + inv.id + ' ' + f + ': "' + v + '" is not a number, kept ' + before); announce('That is not a number; the previous value was kept'); schedule(); return; }
     v = n;
   }
   if (f === 'supplierTaxId') v = String(v).toUpperCase().replace(/[\s.-]/g, '').replace(/^ES/, '');
   if (f === 'iban') v = String(v).toUpperCase().replace(/^IBAN/, '').replace(/[\s.-]/g, '');
-  if (String(v) === String(before)) { render(); return; }
+  if (String(v) === String(before)) { schedule(); return; }
   inv[f] = v; if (inv.confidence) delete inv.confidence[f];
   // A confirmation only covers the value that was confirmed.
   inv.accepted = inv.accepted.filter((a) => !a.startsWith(f + '|') && !(f === 'supplierTaxId' && a.startsWith('supplierName|')));
   say('#' + inv.id + ' ' + f + ' corrected: "' + before + '" -> "' + v + '"');
-  render();
+  schedule();
 });
-function next() { const open = state.filter((i) => levelOf(i) !== 'done'), n = open.find((i) => i.id > selected) || open[0]; if (n) selected = n.id; render(); }
+function next() { const open = state.filter((i) => levelOf(i) !== 'done'), n = open.find((i) => i.id > selected) || open[0]; if (n) selected = n.id; wantFocus = '.row[aria-current="true"]'; render(); }
 const NL = String.fromCharCode(10);
 function toCsv() {
   const cols = ['invoiceNumber', 'supplierTaxId', 'supplierName', 'issueDate', 'dueDate', 'base', 'vatRate', 'vat', 'total', 'currency', 'iban', 'source'];
@@ -185,12 +219,19 @@ function download(name, text, type) {
 reset();
 const want = Number(new URLSearchParams(location.search).get("doc")); if (state.some((i) => i.id === want)) { selected = want; render(); }
 if (location.protocol === "file:" && location.hash === "#smoke") { // scripted run used by the smoke test
-  const set = (f, v) => { const el = $("f_" + f); el.value = v; el.dispatchEvent(new Event("change", { bubbles: true })); };
+  const set = (f, v) => { const el = $("f_" + f); el.value = v; el.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
   selected = 2; render(); set("supplierTaxId", "A00000026"); const fixed = levelOf(state[1]) === "ok"; $("approve").click();
   selected = 7; render(); $("approve").click();
   selected = 4; render(); $("reject").click(); const dupGone = levelOf(state[0]) === "ok";
   const csv = toCsv().trim().split(String.fromCharCode(10));
-  document.title = "SMOKE fixed=" + fixed + " dupGone=" + dupGone + " csvRows=" + (csv.length - 1) + " approved=" + state.filter((i) => i.status === "approved").length;
+  // Edit a field, then press a button without leaving the field first: the press must not be lost.
+  reset(); selected = 2; render(); const fld = $("f_supplierTaxId"); fld.focus(); fld.value = "A00000026";
+  const btn = $("approve"); btn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); fld.dispatchEvent(new Event("change", { bubbles: true })); flush(); document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  const pressKept = state[1].status === "approved";
+  selected = 6; render(); $("f_total").focus(); $("f_total").value = "488,84"; $("f_total").dispatchEvent(new Event("change", { bubbles: true })); flush();
+  const focusKept = document.activeElement && document.activeElement.id === "f_total";
+  const aria = $("f_invoiceNumber").getAttribute("aria-describedby") === "w_invoiceNumber" && !!$("w_invoiceNumber");
+  document.title = "SMOKE pressKept=" + pressKept + " focusKept=" + focusKept + " aria=" + aria + " fixed=" + fixed + " dupGone=" + dupGone + " csvRows=" + (csv.length - 1) + " approved=" + state.filter((i) => i.status === "approved").length;
 }
 </script>
 </body>
