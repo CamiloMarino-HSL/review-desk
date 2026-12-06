@@ -8,6 +8,10 @@
   // Compare identifiers without case, spaces, dots or dashes.
   const norm = (s) => String(s ?? '').toUpperCase().replace(/[\s.-]/g, '');
   const normId = (s) => norm(s).replace(/^ES/, '');
+  // Invoice numbers keep their separators as one dash, so 2024-1-11 and 2024-11-1 stay different.
+  const normNumber = (s) => String(s ?? '').toUpperCase().replace(/[\s.\-\/]+/g, '-').replace(/^-+|-+$/g, '');
+  // A number, or text that is plainly a decimal number (no 0x10, no true/false).
+  const isNumber = (v) => (typeof v === 'number' ? Number.isFinite(v) : typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v));
 
   // Spanish tax IDs: NIF (DNI + letter), NIE (X/Y/Z + 7 digits + letter), CIF and K/L/M (letter + 7 digits + control).
   function validSpanishTaxId(raw) {
@@ -39,10 +43,11 @@
 
   // IBAN, ISO 13616 mod-97.
   function validIban(raw) {
-    const iban = String(raw ?? '').toUpperCase().replace(/^\s*IBAN/, '').replace(/[\s.-]/g, '');
+    const iban = String(raw ?? '').toUpperCase().replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/^\s*IBAN\s*:?/, '').replace(/[\s.-]/g, '');
     if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)) return false;
     if (IBAN_LENGTH[iban.slice(0, 2)] !== iban.length) return false; // unknown country or wrong length
     if (iban.startsWith('ES') && !/^ES\d{22}$/.test(iban)) return false;
+    if (['00', '01', '99'].includes(iban.slice(2, 4))) return false; // check digits only run from 02 to 98
     const moved = iban.slice(4) + iban.slice(0, 4);
     let rem = 0;
     for (const ch of moved) {
@@ -63,6 +68,7 @@
 
   // ctx: { today: 'YYYY-MM-DD', suppliers: [{taxId, name}], others: [invoice...], minConfidence }
   function checkInvoice(inv, ctx = {}) {
+    inv = inv || {}; ctx = ctx || {};
     const issues = [];
     const add = (field, level, message) => issues.push({ field, level, message });
     const min = ctx.minConfidence ?? 0.85;
@@ -71,9 +77,9 @@
       if (blank(inv[f])) add(f, 'error', 'Missing value');
     }
     for (const f of ['base', 'vatRate', 'vat', 'total']) {
-      if (!blank(inv[f]) && !Number.isFinite(Number(inv[f]))) add(f, 'error', 'Not a number');
+      if (!blank(inv[f]) && !isNumber(inv[f])) add(f, 'error', 'Not a number');
     }
-    const num = (f) => (!blank(inv[f]) && Number.isFinite(Number(inv[f])) ? Number(inv[f]) : null);
+    const num = (f) => (!blank(inv[f]) && isNumber(inv[f]) ? Number(inv[f]) : null);
     const base = num('base'), vatRate = num('vatRate'), vat = num('vat'), total = num('total');
 
     if (!blank(inv.supplierTaxId) && !validSpanishTaxId(inv.supplierTaxId)) {
@@ -93,12 +99,14 @@
     if (issue && due && due < issue) add('dueDate', 'error', 'Due date is before the issue date');
 
     const lines = Array.isArray(inv.lines) ? inv.lines : [];
+    const lineOk = (l) => l && isNumber(l.qty) && isNumber(l.unitPrice) && isNumber(l.amount);
     lines.forEach((l, i) => {
-      if (!near(l.qty * l.unitPrice, l.amount)) add('lines.' + i, 'error',
+      if (!lineOk(l)) add('lines.' + i, 'error', 'Line ' + (i + 1) + ': not a number');
+      else if (!near(l.qty * l.unitPrice, l.amount)) add('lines.' + i, 'error',
         'Line ' + (i + 1) + ': ' + l.qty + ' x ' + l.unitPrice + ' is ' + round2(l.qty * l.unitPrice).toFixed(2) + ', not ' + Number(l.amount).toFixed(2));
     });
     if (lines.length && base !== null) {
-      const sum = round2(lines.reduce((a, l) => a + Number(l.amount), 0));
+      const sum = round2(lines.filter(lineOk).reduce((a, l) => a + Number(l.amount), 0));
       if (!near(sum, base)) add('base', 'error', 'Lines add up to ' + sum.toFixed(2) + ', not ' + base.toFixed(2));
     }
     if (base !== null && vatRate !== null && vat !== null) {
@@ -106,16 +114,20 @@
       if (!near(expected, vat, 0.01)) add('vat', 'error', vatRate + '% of ' + base.toFixed(2) + ' is ' + expected.toFixed(2) + ', not ' + vat.toFixed(2));
     }
     if (vatRate !== null && ![0, 4, 10, 21].includes(vatRate)) add('vatRate', 'warn', 'Unusual VAT rate for Spain');
-    if (base !== null && vat !== null && total !== null && !near(base + vat, total))
-      add('total', 'error', 'Base + VAT is ' + round2(base + vat).toFixed(2) + ', not ' + total.toFixed(2));
+    // Without a VAT amount, the total is still checked against the VAT the rate implies.
+    const vatFor = vat !== null ? vat : (base !== null && vatRate !== null ? round2(base * vatRate / 100) : null);
+    if (base !== null && vatFor !== null && total !== null && !near(base + vatFor, total))
+      add('total', 'error', 'Base + VAT is ' + round2(base + vatFor).toFixed(2) + ', not ' + total.toFixed(2));
 
     if (!blank(inv.invoiceNumber) && !blank(inv.supplierTaxId)) {
-      const dup = (ctx.others || []).find((o) => o !== inv && (o.id == null || o.id !== inv.id) &&
-        normId(o.supplierTaxId) === normId(inv.supplierTaxId) && norm(o.invoiceNumber) === norm(inv.invoiceNumber));
+      const dup = (ctx.others || []).find((o) => o && o !== inv && (o.id == null || o.id !== inv.id) &&
+        normId(o.supplierTaxId) === normId(inv.supplierTaxId) && normNumber(o.invoiceNumber) === normNumber(inv.invoiceNumber));
       if (dup) add('invoiceNumber', 'error', 'Duplicate: same supplier and number as ' + (dup.source || 'another document in this batch'));
     }
 
-    for (const [field, c] of Object.entries(inv.confidence || {})) {
+    for (const [field, raw] of Object.entries(inv.confidence || {})) {
+      if (typeof raw !== 'number' || !Number.isFinite(raw)) continue;
+      const c = raw > 1 ? raw / 100 : raw; // 72 means 72%
       if (c < min && !issues.some((x) => x.field === field && x.level === 'error')) add(field, 'warn', 'The reader was unsure about this value (' + Math.round(c * 100) + '%)');
     }
     return issues;

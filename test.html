@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>review-desk tests</title><pre id="out"></pre>
 <script src="checks.js"></script><script src="sample-data.js"></script>
 <script>
-const C = ReviewChecks, out = [], t = (name, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + name);
+const C = ReviewChecks, out = [], t = (name, ok) => { try { if (typeof ok === 'function') ok = ok(); } catch (e) { ok = false; name += ' (threw: ' + e.message + ')'; } out.push((ok ? 'PASS ' : 'FAIL ') + name); };
 t('NIF valid', C.validSpanishTaxId('12345678Z'));
 t('NIF wrong letter', !C.validSpanishTaxId('12345678A'));
 t('NIE valid', C.validSpanishTaxId('X1234567L'));
@@ -11,6 +11,7 @@ t('CIF valid with ES prefix and dashes', C.validSpanishTaxId('ES-B-00000034'));
 t('CIF one digit misread', !C.validSpanishTaxId('A00000020'));
 t('IBAN valid', C.validIban('ES91 2100 0418 4502 0005 1332'));
 t('IBAN valid 2', C.validIban('ES7921000813610123456789'));
+t('sample IBANs are valid except invoice 5', SAMPLE.invoices.every(i => C.validIban(i.iban) === (i.id !== 5)));
 t('IBAN one digit off', !C.validIban('ES9121000418450200051333'));
 t('IBAN wrong length', !C.validIban('ES912100041845020005133'));
 const S = SAMPLE, run = (id) => C.checkInvoice(S.invoices.find(i => i.id === id), { today: S.today, suppliers: S.suppliers, others: S.invoices });
@@ -37,8 +38,8 @@ t("one-cent total error flagged", C.checkInvoice({ id: 1, supplierName: "x", sup
 t("IBAN with dashes and prefix accepted", C.validIban("IBAN ES91-2100-0418-4502-0005-1332"));
 t("ES IBAN with letters rejected", !C.validIban("ES042100ABCD450200051332"));
 t("text in a number field is reported", C.checkInvoice({ id: 1, supplierName: "x", supplierTaxId: "12345678Z", invoiceNumber: "1", issueDate: "2026-01-01", total: "1.234,56" }).some(x => x.message === "Not a number"));
-t("year must be real", C.checkInvoice({ id: 1, supplierName: "x", supplierTaxId: "12345678Z", invoiceNumber: "1", issueDate: "2026-02-30", total: 1 }).some(x => x.field === "issueDate"));
-t("no context does not throw", Array.isArray(C.checkInvoice({ id: 1 })));
+t("impossible date rejected (30 Feb)", C.checkInvoice({ id: 1, supplierName: "x", supplierTaxId: "12345678Z", invoiceNumber: "1", issueDate: "2026-02-30", total: 1 }).some(x => x.field === "issueDate"));
+t("no context does not throw", () => Array.isArray(C.checkInvoice({ id: 1 })));
 t("negative rounding is symmetric", C.round2(-1.005) === -1.01);
 t("invoice 6 low confidence is shown", has(6, "invoiceNumber", "warn"));
 t("IBAN too short for its country rejected", !C.validIban("DE791234567890"));
@@ -46,5 +47,33 @@ t("IBAN with unknown country rejected", !C.validIban("ZZ1812345678901234"));
 t("valid German IBAN accepted", C.validIban("DE89370400440532013000"));
 t("valid UK IBAN accepted", C.validIban("GB82WEST12345698765432"));
 t("valid Dutch IBAN accepted", C.validIban("NL91ABNA0417164300"));
+const B = { id: 1, supplierName: 'x', supplierTaxId: '12345678Z', invoiceNumber: '1', issueDate: '2026-01-01', base: 100, vatRate: 21, vat: 21, total: 121 };
+const chk = (o, ctx) => C.checkInvoice({ ...B, ...o }, ctx), f = (o, ctx) => chk(o, ctx).map(x => x.field).sort().join();
+const fields = (id) => run(id).map(x => x.field).sort().join();
+t('sample 1 exact issues', fields(1) === 'invoiceNumber');
+t('sample 2 exact issues', fields(2) === 'supplierTaxId');
+t('sample 3 exact issues', fields(3) === 'total');
+t('sample 4 exact issues', fields(4) === 'invoiceNumber');
+t('sample 5 exact issues', fields(5) === 'dueDate,iban,issueDate,supplierName');
+t('sample 6 exact issues', fields(6) === 'invoiceNumber,supplierName');
+t('baseline invoice has only the unknown-supplier warning', f({}, { suppliers: [] }) === 'supplierTaxId');
+t('unknown supplier is a warning', chk({}, { suppliers: S.suppliers.slice(0, 1) }).some(x => x.field === 'supplierTaxId' && x.level === 'warn'));
+t('VAT amount mismatch', f({ vat: 20, total: 120 }, { suppliers: [] }).includes('vat'));
+t('lines not adding up to base', chk({ lines: [{ qty: 1, unitPrice: 90, amount: 90 }] }).some(x => x.field === 'base'));
+t('unusual VAT rate is a warning', chk({ vatRate: 7, vat: 7, total: 107 }).some(x => x.field === 'vatRate' && x.level === 'warn'));
+t('invalid due date', chk({ dueDate: '2026-13-01' }).some(x => x.field === 'dueDate' && x.level === 'error'));
+t('custom minConfidence', !chk({ confidence: { total: 0.7 } }, { minConfidence: 0.6 }).some(x => x.field === 'total') && chk({ confidence: { total: 0.7 } }).some(x => x.field === 'total'));
+t('confidence warning hidden by an error on the field', chk({ total: 122, confidence: { total: 0.5 } }).filter(x => x.field === 'total').length === 1);
+t('confidence given as a percentage', chk({ confidence: { total: 72 } }).some(x => x.field === 'total' && x.message.includes('72%')) && !chk({ confidence: { total: 95 } }).some(x => x.field === 'total'));
+t('confidence that is not a number is ignored', () => !chk({ confidence: { total: 'low', base: null } }).some(x => x.message.startsWith('The reader')));
+const dupOf = (a, b) => chk({ invoiceNumber: a }, { others: [{ id: 2, supplierTaxId: '12345678Z', invoiceNumber: b }] }).some(x => x.message.startsWith('Duplicate'));
+t('2024-1-11 and 2024-11-1 are not duplicates', !dupOf('2024-1-11', '2024-11-1'));
+t('separators are interchangeable in duplicates', dupOf('f-2026 0412', 'F-2026-0412') && dupOf('EM/8841', 'em 8841'));
+t('total checked when the VAT amount is blank', chk({ vat: '', total: 130 }).some(x => x.field === 'total') && !chk({ vat: null }).some(x => x.field === 'total'));
+t('null line and null batch entry do not throw', () => chk({ lines: [null] }, { others: [null] }).some(x => x.field === 'lines.0'));
+t('text in a line is reported and left out of the sum', () => { const r = chk({ lines: [{ qty: 'two', unitPrice: 5, amount: 10 }, { qty: 1, unitPrice: 100, amount: 100 }] }); return r.some(x => x.message === 'Line 1: not a number') && !r.some(x => x.field === 'base'); });
+t('IBAN check digits 00, 01 and 99 rejected', !C.validIban('ES0000000001000000000001') && !C.validIban('ES0100000001000000000001') && !C.validIban('ES9900000001000000000001'));
+t('IBAN with "IBAN:" prefix and zero-width characters', C.validIban('IBAN: ES63 0000 0001 0000 0000 0001') && C.validIban('\u200BES6300000001000000000001\uFEFF'));
+t('hex text and booleans are not numbers', chk({ total: '0x79' }).some(x => x.field === 'total' && x.message === 'Not a number') && chk({ base: true }).some(x => x.field === 'base' && x.message === 'Not a number'));
 document.getElementById("out").textContent = out.join('\n') + '\n' + out.filter(x => x.startsWith('FAIL')).length + ' failed of ' + out.length;
 </script>
