@@ -179,6 +179,7 @@ document.addEventListener('mousedown', (e) => {
 document.addEventListener('mouseup', (e) => {
   const p = pressed; pressed = null;
   if (!p || p.el.isConnected || !p.key || e.button !== 0) return;
+  if (p.el.dataset.accept) return; // "It is correct" was pressed for a value that has just changed: do not confirm the new one
   const now = pick(p.key);
   // Only when the mouse is released on the same button: dragging away still cancels.
   if (now && now.tagName === 'BUTTON' && !now.disabled && now.contains(e.target)) now.click();
@@ -255,7 +256,23 @@ if (location.protocol === "file:" && location.hash === "#smoke") { // scripted r
   selected = 6; render(); $("f_total").focus(); $("f_total").value = "488,84"; $("f_total").dispatchEvent(new Event("change", { bubbles: true })); flush();
   const focusKept = document.activeElement && document.activeElement.id === "f_total";
   const aria = $("f_invoiceNumber").getAttribute("aria-describedby") === "w_invoiceNumber" && !!$("w_invoiceNumber");
-  document.title = "SMOKE pressKept=" + pressKept + " parse=" + parse + " rightIgnored=" + rightIgnored + " focusKept=" + focusKept + " aria=" + aria + " fixed=" + fixed + " dupGone=" + dupGone + " csvRows=" + (csv.length - 1) + " approved=" + state.filter((i) => i.status === "approved").length;
+  // Keyboard: Tab from an edited field onto another control. The focus moves before the page is rebuilt.
+  const edit = (f, v) => { const el = $("f_" + f); el.focus(); el.value = v; el.dispatchEvent(new Event("change", { bubbles: true })); };
+  const acc = (f) => document.querySelector('[data-accept^="' + f + '|"]');
+  reset(); selected = 6; render(); edit("total", "1"); acc("supplierName").focus(); flush();
+  const tabA = (document.activeElement.dataset.accept || "").startsWith("supplierName|");
+  reset(); selected = 6; render(); edit("invoiceNumber", "X-1"); acc("invoiceNumber").focus(); flush();
+  const tabAccept = tabA && document.activeElement.id === "f_invoiceNumber"; // its warning is gone: back to the field
+  // A confirm button pressed while its field holds an unsaved new value must not confirm that value.
+  reset(); selected = 7; render(); set("vatRate", "7"); const hadWarn = !!acc("vatRate");
+  if (hadWarn) { const b = acc("vatRate"), el = $("f_vatRate"); el.focus(); el.value = "8"; b.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); flush(); (acc("vatRate") || document.body).dispatchEvent(new MouseEvent("mouseup", { bubbles: true })); b.click(); }
+  const staleSafe = hadWarn && state[6].vatRate === 8 && !state[6].accepted.some((a) => a.startsWith("vatRate|"));
+  reset(); selected = 7; render(); edit("total", "1"); $("approve").focus(); flush();
+  const tabApprove = document.activeElement.id === "reject" && $("approve").disabled;
+  reset(); selected = 7; render(); $("reject").click(); selected = 7; render(); $("reopen").click(); const r1 = document.activeElement.id === "approve";
+  selected = 2; render(); $("reject").click(); selected = 2; render(); $("reopen").click();
+  const reopenFocus = r1 && document.activeElement.id === "reject";
+  document.title = "SMOKE tabAccept=" + tabAccept + " staleSafe=" + staleSafe + " tabApprove=" + tabApprove + " reopenFocus=" + reopenFocus + " pressKept=" + pressKept + " parse=" + parse + " rightIgnored=" + rightIgnored + " focusKept=" + focusKept + " aria=" + aria + " fixed=" + fixed + " dupGone=" + dupGone + " csvRows=" + (csv.length - 1) + " approved=" + state.filter((i) => i.status === "approved").length;
 }
 </script>
 </body>
