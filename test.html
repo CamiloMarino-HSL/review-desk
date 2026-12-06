@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>review-desk tests</title><pre id="out"></pre>
+<script src="checks.js"></script><script src="sample-data.js"></script>
+<script>
+const C = ReviewChecks, out = [], t = (name, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + name);
+t('NIF valid', C.validSpanishTaxId('12345678Z'));
+t('NIF wrong letter', !C.validSpanishTaxId('12345678A'));
+t('NIE valid', C.validSpanishTaxId('X1234567L'));
+t('CIF valid B', C.validSpanishTaxId('B12345674'));
+t('CIF valid A', C.validSpanishTaxId('A58818501'));
+t('CIF valid with ES prefix and dashes', C.validSpanishTaxId('ES-B-65432106'));
+t('CIF one digit misread', !C.validSpanishTaxId('A58818507'));
+t('IBAN valid', C.validIban('ES91 2100 0418 4502 0005 1332'));
+t('IBAN valid 2', C.validIban('ES7921000813610123456789'));
+t('IBAN one digit off', !C.validIban('ES9121000418450200051333'));
+t('IBAN wrong length', !C.validIban('ES912100041845020005133'));
+const S = SAMPLE, run = (id) => C.checkInvoice(S.invoices.find(i => i.id === id), { today: S.today, suppliers: S.suppliers, others: S.invoices });
+const has = (id, field, level) => run(id).some(x => x.field === field && x.level === level);
+t('invoice 7 is clean', run(7).length === 0);
+t('invoice 2 tax id error', has(2, 'supplierTaxId', 'error'));
+t('invoice 3 total mismatch', has(3, 'total', 'error'));
+t('invoice 1 and 4 duplicate', has(1, 'invoiceNumber', 'error') && has(4, 'invoiceNumber', 'error'));
+t('invoice 5 future date', has(5, 'issueDate', 'error'));
+t('invoice 5 due before issue', has(5, 'dueDate', 'error'));
+t('invoice 5 iban', has(5, 'iban', 'error'));
+t('invoice 5 name differs', has(5, 'supplierName', 'warn'));
+t('invoice 6 name differs from list', has(6, 'supplierName', 'warn'));
+t('line arithmetic', C.checkInvoice({ id: 9, supplierName: 'x', supplierTaxId: '12345678Z', invoiceNumber: '1', issueDate: '2026-01-01', lines: [{ qty: 3, unitPrice: 2, amount: 7 }], base: 7, vatRate: 21, vat: 1.47, total: 8.47 }, { today: '2026-12-06' }).some(x => x.field === 'lines.0'));
+t('missing fields', C.checkInvoice({ id: 10 }, { today: '2026-12-06' }).filter(x => x.message === 'Missing value').length === 5);
+document.getElementById('out').textContent = out.join('\n') + '\n' + out.filter(x => x.startsWith('FAIL')).length + ' failed of ' + out.length;
+</script>
