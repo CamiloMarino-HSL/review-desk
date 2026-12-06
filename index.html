@@ -84,7 +84,7 @@ const FIELDS = [['supplierName', 'Supplier'], ['supplierTaxId', 'Supplier tax ID
 const NUMERIC = new Set(['base', 'vatRate', 'vat', 'total']);
 let state, selected, log;
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const stamp = () => new Date().toISOString().slice(11, 19);
+const stamp = () => new Date().toLocaleTimeString('en-GB');
 const say = (msg) => { log.push(stamp() + '  ' + msg); $('log').textContent = log.slice().reverse().join('\n'); };
 
 function issuesOf(inv) {
@@ -152,29 +152,41 @@ document.addEventListener('change', (e) => {
   const f = e.target.dataset.f; if (!f) return;
   const inv = state.find((i) => i.id === selected), before = inv[f];
   let v = e.target.value.trim();
-  if (NUMERIC.has(f)) { const n = Number(v.replace(',', '.')); v = v === '' || Number.isNaN(n) ? before : n; }
-  if (f === 'supplierTaxId' || f === 'iban') v = String(v).toUpperCase().replace(/\s/g, '');
+  if (NUMERIC.has(f)) {
+    const t = v.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'), n = /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : NaN;
+    if (Number.isNaN(n)) { say('#' + inv.id + ' ' + f + ': "' + v + '" is not a number, kept ' + before); render(); return; }
+    v = n;
+  }
+  if (f === 'supplierTaxId') v = String(v).toUpperCase().replace(/[\s.-]/g, '').replace(/^ES/, '');
+  if (f === 'iban') v = String(v).toUpperCase().replace(/^IBAN/, '').replace(/[\s.-]/g, '');
   if (String(v) === String(before)) { render(); return; }
   inv[f] = v; if (inv.confidence) delete inv.confidence[f];
+  // A confirmation only covers the value that was confirmed.
+  inv.accepted = inv.accepted.filter((a) => !a.startsWith(f + '|') && !(f === 'supplierTaxId' && a.startsWith('supplierName|')));
   say('#' + inv.id + ' ' + f + ' corrected: "' + before + '" -> "' + v + '"');
   render();
 });
-function next() { const n = state.find((i) => ['error', 'warn', 'ok'].includes(levelOf(i))); if (n) selected = n.id; render(); }
+function next() { const open = state.filter((i) => levelOf(i) !== 'done'), n = open.find((i) => i.id > selected) || open[0]; if (n) selected = n.id; render(); }
+const NL = String.fromCharCode(10);
 function toCsv() {
   const cols = ['invoiceNumber', 'supplierTaxId', 'supplierName', 'issueDate', 'dueDate', 'base', 'vatRate', 'vat', 'total', 'currency', 'iban', 'source'];
-  const cell = (v) => { let s = String(v ?? ''); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[",;\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  const rows = state.filter((i) => i.status === 'approved').map((i) => cols.map((c) => cell(i[c])).join(';'));
+  const cell = (c, v) => {
+    if (NUMERIC.has(c) && Number.isFinite(Number(v))) return Number(v).toFixed(2).replace('.', ',');
+    let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",;\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const rows = state.filter((i) => i.status === 'approved').map((i) => cols.map((c) => cell(c, i[c])).join(';'));
   say('Exported ' + rows.length + ' approved invoice(s) to CSV');
-  return '﻿' + cols.join(';') + '\n' + rows.join('\n') + '\n';
+  return String.fromCharCode(0xFEFF) + cols.join(';') + NL + rows.join(NL) + NL;
 }
 function download(name, text, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 reset();
 const want = Number(new URLSearchParams(location.search).get("doc")); if (state.some((i) => i.id === want)) { selected = want; render(); }
-if (location.hash === "#smoke") { // scripted run used by the smoke test
+if (location.protocol === "file:" && location.hash === "#smoke") { // scripted run used by the smoke test
   const set = (f, v) => { const el = $("f_" + f); el.value = v; el.dispatchEvent(new Event("change", { bubbles: true })); };
-  selected = 2; render(); set("supplierTaxId", "A58818501"); const fixed = levelOf(state[1]) === "ok"; $("approve").click();
+  selected = 2; render(); set("supplierTaxId", "A00000026"); const fixed = levelOf(state[1]) === "ok"; $("approve").click();
   selected = 7; render(); $("approve").click();
   selected = 4; render(); $("reject").click(); const dupGone = levelOf(state[0]) === "ok";
   const csv = toCsv().trim().split(String.fromCharCode(10));
