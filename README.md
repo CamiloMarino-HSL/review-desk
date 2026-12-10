@@ -2,7 +2,7 @@
 
 Stops wrong invoice data reaching your accounting system: every value read by OCR or AI is checked, and anything doubtful goes to a person.
 
-**Live demo:** https://camilomarino-hsl.github.io/review-desk/
+**Live demo:** https://hive-systems-labs.github.io/review-desk/
 
 ![review-desk screenshot](docs/screenshot.png)
 
@@ -58,4 +58,4 @@ It does not read documents. It starts where the reader ends, with the extracted 
 
 ## License
 
-MIT. Built at [Hive Systems Labs](https://github.com/CamiloMarino-HSL) by Bryan Frías and Camilo Mariño.
+MIT. Built at [Hive Systems Labs](https://github.com/hive-systems-labs) by Bryan Frías and Camilo Mariño.
