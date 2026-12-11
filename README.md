@@ -56,6 +56,10 @@ Open `test.html` in a browser: 67 checks on the rules and the sample data (it sh
 
 It does not read documents. It starts where the reader ends, with the extracted fields and a confidence per field. The sample data is invented: the suppliers, tax IDs and bank accounts are not real, and the IDs are only arithmetically valid. The CSV export uses semicolons, decimal commas and a UTF-8 BOM so it opens correctly in Excel with Spanish regional settings; a production version would write to the ERP instead. Excel may still reformat text that looks like a number, such as an invoice number with leading zeros, unless the column is imported as text.
 
+## Need this on your own documents?
+
+This repository is a demo with synthetic data. Hive Systems Labs builds the production version: connected to your ERP, with your rules and your review steps. [Get in touch](https://hivesystemslabs.com/#contacto) or write to hello@hivesystemslabs.com.
+
 ## License
 
 MIT. Built at [Hive Systems Labs](https://github.com/hive-systems-labs).
