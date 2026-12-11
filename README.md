@@ -58,4 +58,4 @@ It does not read documents. It starts where the reader ends, with the extracted 
 
 ## License
 
-MIT. Built at [Hive Systems Labs](https://github.com/hive-systems-labs) by Bryan Frías and Camilo Mariño.
+MIT. Built at [Hive Systems Labs](https://github.com/hive-systems-labs).
